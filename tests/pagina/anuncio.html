@@ -4,7 +4,8 @@
   Reproduz a estrutura da folha do jogo medida em 11/11/2026 (v1.416.0).
   Servir a raiz do projeto em 127.0.0.1 e abrir /tests/pagina/anuncio.html#<caso>.
   Casos: #ok (padrão), #fora-do-indice, #shiny, #lento, #pausa, #agitado, #cores, #editar, #editar-travado,
-  #carregando (busca de vendas de 3 páginas: o preço só aparece no fim).
+  #carregando (busca de vendas de 3 páginas: o preço só aparece no fim),
+  #pequena (tela do tamanho de uma das quatro do /multi, ~951×383: botão que abre o painel por cima).
   O palco tem as medidas do jogo (toldo, sprite, nome): a ficha resumida aparece nele, à esquerda do sprite.
 -->
 <html lang="pt-BR"><head><meta charset="utf-8"><title>Teste — painel do anúncio</title>
@@ -91,6 +92,14 @@
       return { pulou: false };
     },
   };
+
+  // #pequena: a caixa do jogo centrada numa janela do tamanho da janela do navegador, sem espaço aos lados
+  if (caso === 'pequena') {
+    const estilo = document.createElement('style');
+    estilo.textContent = 'body { width: 100vw; height: 100vh; overflow: hidden; } .modal-caixa { left: 0; top: 0; width: 100vw; height: 100vh; } ' +
+      '.cm-folha-caixa { left: calc(50vw - 260px); top: 40px; height: calc(100vh - 80px); overflow: auto; }';
+    document.head.appendChild(estilo);
+  }
 
   // ---------- a folha do jogo ----------
   const corpo = document.getElementById('corpo');

@@ -82,8 +82,26 @@ test('pedido "limpar-cache": limpa e devolve o estado novo; pedido desconhecido 
   });
   daPonte({ fonte: 'pism-ponte', tipo: 'pedido', id: 1, pedido: 'limpar-cache' });
   daPonte({ fonte: 'pism-ponte', tipo: 'pedido', id: 2, pedido: 'apagar-tudo' });
-  await new Promise(r => setTimeout(r, 10));
+  await new Promise(r => setTimeout(r, 500)); // sem conexão, a resposta atrasa (ver o teste do /multi)
   assert.equal(limpou, true);
   assert.equal(enviados.find(d => d.id === 1).dados.cache.vendas, 0);
   assert.match(enviados.find(d => d.id === 2).dados.erro, /desconhecido/);
+});
+
+// No /multi há um config.js por tela (e um na página de fora, sem jogo): o popup fica com a primeira
+// resposta, então quem não tem conexão espera um pouco e deixa a tela conectada responder antes.
+test('pedido sem conexão com o jogo: responde com atraso, para uma tela conectada ganhar', async () => {
+  const pedir = async conectado => {
+    const { enviados, daPonte } = montar({
+      PIStore: { resumo: async () => ({ vendas: 1, especies: 1 }) },
+      PIWs: { conectado: () => conectado, ritmo: () => ({}) },
+    });
+    daPonte({ fonte: 'pism-ponte', tipo: 'pedido', id: 1, pedido: 'estado' });
+    await new Promise(r => setTimeout(r, 50));
+    const cedo = enviados.some(d => d.tipo === 'resposta');
+    await new Promise(r => setTimeout(r, 500));
+    return { cedo, depois: enviados.some(d => d.tipo === 'resposta') };
+  };
+  assert.deepEqual(await pedir(true), { cedo: true, depois: true });
+  assert.deepEqual(await pedir(false), { cedo: false, depois: true });
 });

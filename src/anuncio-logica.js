@@ -52,7 +52,10 @@
   /**
    * Onde pôr o painel dentro da folha do jogo, sem cobrir a caixa.
    * Retângulos em coordenadas da página; a saída é relativa à folha.
+   * Sem lado e com menos de ABAIXO_MIN embaixo (as telas do /multi), o modo é "por-cima": o painel
+   * encostado à direita, cobrindo parte da caixa, que o anuncio.js só abre quando o usuário pede.
    */
+  const ABAIXO_MIN = 200;
   function posicaoPainel(caixa, folha, largura, margem, preferencia) {
     const m = margem == null ? MARGEM : margem;
     const top = caixa.top - folha.top;
@@ -62,7 +65,9 @@
       ? { modo: 'esquerda', left: caixa.left - m - largura - folha.left, top } : null;
     const lados = preferencia === 'esquerda' ? [esquerda, direita] : [direita, esquerda];
     for (const lado of lados) { const p = lado(); if (p) return p; }
-    return { modo: 'abaixo', left: caixa.left - folha.left, top: caixa.bottom + m - folha.top };
+    if (folha.bottom - (caixa.bottom + m) >= ABAIXO_MIN) return { modo: 'abaixo', left: caixa.left - folha.left, top: caixa.bottom + m - folha.top };
+    const cabe = Math.min(largura, folha.right - folha.left - 2 * m);
+    return { modo: 'por-cima', left: folha.right - m - cabe - folha.left, top: m, largura: cabe, altura: folha.bottom - folha.top - 2 * m };
   }
 
   // Faixas da Nota (Pokepédia → Nota, Poder e Calculadora). Nota bem no limite fica na faixa de baixo.

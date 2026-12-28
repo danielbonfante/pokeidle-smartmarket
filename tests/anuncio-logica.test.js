@@ -163,3 +163,15 @@ test('emDuasPartes: 8 mais parecidas em cima, o resto na ordem pedida, até 30; 
   assert.equal(itens[0].i, 0, 'não muda a lista recebida');
   assert.deepEqual(L.emDuasPartes([], () => 0), { topo: [], resto: [] });
 });
+
+// Telas pequenas (as quatro telas do /multi têm ~951×383): sem lado e sem espaço embaixo, o painel
+// vai por cima, encostado à direita, e só quando o usuário abre pelo botão (28/12/2026)
+test('posicaoPainel: sem lado e sem espaço embaixo → por cima, encostado à direita, dentro da janela', () => {
+  const caixa = { left: 216, right: 736, top: 40, bottom: 340, width: 520, height: 300 };
+  const tela = { left: 0, right: 951, top: 0, bottom: 383, width: 951, height: 383 };
+  assert.deepEqual(L.posicaoPainel(caixa, tela, 360), { modo: 'por-cima', left: 579, top: 12, largura: 360, altura: 359 });
+  // janela mais estreita que o painel: encolhe para caber
+  const estreita = { left: 0, right: 340, top: 0, bottom: 383, width: 340, height: 383 };
+  const p = L.posicaoPainel({ left: 0, right: 340, top: 40, bottom: 340, width: 340, height: 300 }, estreita, 360);
+  assert.deepEqual(p, { modo: 'por-cima', left: 12, top: 12, largura: 316, altura: 359 });
+});

@@ -5,6 +5,8 @@
  * Quando a folha de anúncio do jogo mostra a tela de preço (#cm-preco dentro de
  * .cm-folha), põe ao lado da caixa um painel de tenda com o preço estimado na moeda
  * escolhida (com o líq e botões "usar") e as abas "À venda" / "Vendidos".
+ * Se não couber ao lado nem embaixo (tela pequena, como as quatro do /multi), mostra um botão
+ * "Tabela de preços" que abre o painel por cima; ✕ ou "usar" fecham.
  * O "usar" só preenche o campo de preço: publicar ou salvar é sempre com o usuário.
  */
 (function () {
@@ -98,7 +100,7 @@
     el.className = 'pp-anuncio';
     el.innerHTML = `
       <div class="pp-toldo"></div>
-      <div class="pp-an-topo"><b>Tabela de preços</b> <span class="pp-an-sub"></span></div>
+      <div class="pp-an-topo"><button type="button" class="pp-an-fechar" title="Fechar a tabela">✕</button><b>Tabela de preços</b> <span class="pp-an-sub"></span></div>
       <div class="pp-an-base"></div>
       <div class="pp-an-preco"></div>
       <div class="pp-an-abas">
@@ -108,17 +110,41 @@
       <div class="pp-an-lista"></div>
       <div class="pp-an-avisos"></div>`;
     window.PIUi.arrastavel(el, [el.querySelector('.pp-toldo'), el.querySelector('.pp-an-topo')]);
-    // O painel fica direto na página (fora da janela do Mercado, que cortava o painel arrastado
-    // para fora dela). Os cliques nele não chegam ao jogo, para o jogo não achar que foi um clique
-    // "fora" da janela e fechá-la. (Os ouvintes do próprio painel, registrados antes, rodam normalmente.)
-    ['pointerdown', 'mousedown', 'mouseup', 'click', 'touchstart'].forEach(t => el.addEventListener(t, ev => ev.stopPropagation()));
+    semCliqueNoJogo(el);
     el.addEventListener('click', ev => {
+      if (ev.target.closest('.pp-an-fechar')) { ev.stopPropagation(); abrirPorCima(false); return; }
       const aba = ev.target.closest('[data-aba]');
       if (aba) { ev.stopPropagation(); painel.aba = aba.getAttribute('data-aba'); desenharLista(); return; }
       const usar = ev.target.closest('.pp-usar');
       if (usar && !usar.disabled) { ev.stopPropagation(); usarValor(Number(usar.getAttribute('data-valor'))); }
     });
     return el;
+  }
+
+  // O painel e o botão ficam direto na página (fora da janela do Mercado, que cortava o painel
+  // arrastado para fora dela). Os cliques neles não chegam ao jogo, para o jogo não achar que foi um
+  // clique "fora" da janela e fechá-la. (Os ouvintes próprios, registrados no elemento, rodam normalmente.)
+  function semCliqueNoJogo(el) {
+    ['pointerdown', 'mousedown', 'mouseup', 'click', 'touchstart'].forEach(t => el.addEventListener(t, ev => ev.stopPropagation()));
+  }
+
+  /** O botão que abre o painel quando ele só cabe por cima da caixa do jogo. */
+  function criarBotao() {
+    const bt = document.createElement('button');
+    bt.type = 'button';
+    bt.className = 'pp-an-abrir';
+    bt.hidden = true;
+    bt.title = 'Smart Market: preços e anúncios deste Pokémon';
+    bt.innerHTML = '<i class="pp-gema" aria-hidden="true"></i> Tabela de preços';
+    semCliqueNoJogo(bt);
+    bt.addEventListener('click', () => abrirPorCima(true));
+    return bt;
+  }
+
+  function abrirPorCima(aberto) {
+    if (!painel) return;
+    painel.aberto = aberto;
+    posicionar();
   }
 
   function montar(folha, input) {
@@ -130,11 +156,12 @@
       folha, input, alvo, el: criarElemento(), editando: ehEdicao(folha),
       moeda: L.moedaPainel(alvo, moedaJogo), aba: 'avenda', geracao: 0,
       resultado: null, vendidos: [], avenda: null, avendaErro: null,
+      botao: criarBotao(), aberto: false, // só para o modo "por cima" (tela pequena)
       avendaPorMoeda: {},   // moeda -> { itens, erro, visto } (uma consulta por moeda)
       listarDoJogo: window.PIWs.ultimoListarDoJogo ? window.PIWs.ultimoListarDoJogo() : null,
       consultas: [],        // promessas das consultas de vitrine feitas por este painel
     };
-    document.body.appendChild(painel.el);
+    document.body.append(painel.el, painel.botao);
     painel.palcoFicha = criarFichaPalco(alvo, brutoDoAnuncio(folha));
     colocarFichaNoPalco();
     posicionar();
@@ -161,6 +188,7 @@
     window.removeEventListener('resize', posicionar);
     window.removeEventListener('scroll', posicionar, true);
     painel.el.remove();
+    painel.botao.remove();
     if (painel.palcoFicha) painel.palcoFicha.remove();
     // a placa da estadia volta para o lugar dela (painel desligado no popup com o Editar aberto)
     const palco = painel.folha && painel.folha.querySelector('.dlg-palco');
@@ -176,11 +204,25 @@
     // posição fixa na tela: o limite é a janela do navegador, não a folha do jogo
     const tela = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     const p = L.posicaoPainel(rc, tela, LARGURA);
-    // mesma altura da caixa do jogo quando fica ao lado; embaixo, só limita a altura
-    const altura = p.modo === 'abaixo' ? { height: '', maxHeight: rc.height + 'px' } : { height: rc.height + 'px', maxHeight: '' };
-    Object.assign(painel.el.style, { left: p.left + 'px', top: p.top + 'px', width: LARGURA + 'px' }, altura);
+    // mesma altura da caixa do jogo quando fica ao lado; embaixo, só limita a altura; por cima, a da janela
+    const altura = p.modo === 'abaixo' ? { height: '', maxHeight: rc.height + 'px' }
+      : { height: (p.altura || rc.height) + 'px', maxHeight: '' };
+    Object.assign(painel.el.style, { left: p.left + 'px', top: p.top + 'px', width: (p.largura || LARGURA) + 'px' }, altura);
     painel.el.dataset.modo = p.modo;
+    const fechado = p.modo === 'por-cima' && !painel.aberto;
+    painel.el.hidden = fechado;
+    painel.botao.hidden = !fechado;
+    if (fechado) posicionarBotao(rc);
     colocarFichaNoPalco();
+  }
+
+  /** Ao lado da caixa do jogo, se couber; senão, no canto de baixo à direita, longe do ✕ dela. */
+  function posicionarBotao(rc) {
+    const bt = painel.botao;
+    const cabeAoLado = rc.right + 8 + bt.offsetWidth <= window.innerWidth - 4;
+    const left = cabeAoLado ? rc.right + 8 : window.innerWidth - bt.offsetWidth - 8;
+    const top = cabeAoLado ? Math.max(8, rc.top) : window.innerHeight - bt.offsetHeight - 8;
+    Object.assign(bt.style, { left: left + 'px', top: top + 'px' });
   }
 
   // ---------- ficha resumida do Pokémon (dentro do palco do jogo) ----------
@@ -540,6 +582,8 @@
     inp.value = String(v);
     inp.dispatchEvent(new Event('input', { bubbles: true }));
     inp.dispatchEvent(new Event('change', { bubbles: true }));
+    // por cima da caixa: fecha, para o preço preenchido e o resto da tela do jogo aparecerem
+    if (painel.el.dataset.modo === 'por-cima') abrirPorCima(false);
   }
 
   // ---------- observar a folha ----------

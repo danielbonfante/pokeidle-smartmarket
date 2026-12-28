@@ -31,9 +31,10 @@ function montar(paginasPorMoeda, { nomesDaBusca = () => ['Blastoise', 'Blastoise
     }
   }
   const window = { WebSocket: FakeWS };
+  const guardado = new Map(); // um localStorage que devolve o que foi gravado, como o de verdade
   const document = { getElementById: () => null, addEventListener() {} };
   const ctx = vm.createContext({ window, document, location: { href: 'https://pokeidle.io/app' }, URL, setTimeout, clearTimeout,
-    localStorage: { getItem: () => null, setItem() {} }, console: { warn() {}, info() {}, log() {} } });
+    localStorage: { getItem: k => guardado.has(k) ? guardado.get(k) : null, setItem: (k, v) => { guardado.set(k, String(v)); }, removeItem: k => { guardado.delete(k); } }, console: { warn() {}, info() {}, log() {} } });
   vm.runInContext(fs.readFileSync(path.join(SRC, 'ws.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(SRC, 'motor.js'), 'utf8'), ctx);
   const sync = new Map(inicial.map(r => [r.chave, r]));

@@ -6,6 +6,11 @@
  * para guardar a conexão do jogo, indexar os Pokémon que passam nas mensagens
  * (os seus e os do mercado) e fazer consultas ao histórico de vendas do RMT
  * pela mesma conexão, com ritmo controlado.
+ *
+ * No pokeidle.io/multi cada tela é um iframe com a sua conexão e o seu ws.js (28/12/2026). O ritmo,
+ * o freio e a Tabela fora do ar valem para todas: as quatro juntas não consultam mais que uma aba
+ * sozinha. Eles ficam no localStorage da página de fora, porque o jogo separa o de cada tela por
+ * conta (chaves "multi:N:…").
  */
 (function () {
   'use strict';
@@ -28,6 +33,11 @@
   const FREIO_VALIDADE_MS = 60 * 60 * 1000;
   const TIMEOUT_MS = 6000;
   const MAX_INDICE = 6000;      // Pokémon guardados em memória para achar a ficha aberta
+
+  // O localStorage comum a todas as telas: o da página de fora (numa aba normal, o da própria página)
+  function armazem() {
+    try { return window.top.localStorage; } catch (e) { return localStorage; }
+  }
 
   let socket = null;
   let seq = 7000000 + Math.floor(Math.random() * 100000); // faixa longe da usada pela UI do jogo
@@ -181,26 +191,59 @@
 
   // Fila: uma consulta por vez, com pausa entre elas e teto por minuto
   let fila = Promise.resolve();
-  let ultimaEm = 0;
   let intervalo = INTERVALO_MS;
   let pausadoAte = 0;
   let freadoEm = 0; // quando o servidor pediu calma pela última vez (o intervalo maior vale 1 h)
-  try {
-    const f = JSON.parse(localStorage.getItem(CHAVE_FREIO) || 'null');
-    if (f && Date.now() - f.em < FREIO_VALIDADE_MS) {
-      intervalo = Math.min(Math.max(INTERVALO_MS, f.intervalo || INTERVALO_MS), INTERVALO_MAX_MS);
-      pausadoAte = f.pausadoAte || 0;
-      freadoEm = f.em;
-    }
-  } catch (e) { /* sem localStorage: segue com o ritmo padrão */ }
-  const enviosRecentes = []; // horários das consultas no último minuto
+  /** Traz o freio gravado por qualquer tela (ou antes de recarregar), se for mais novo que o daqui. */
+  function lerFreio() {
+    try {
+      const f = JSON.parse(armazem().getItem(CHAVE_FREIO) || 'null');
+      if (f && Date.now() - f.em < FREIO_VALIDADE_MS && f.em >= freadoEm) {
+        intervalo = Math.min(Math.max(INTERVALO_MS, f.intervalo || INTERVALO_MS), INTERVALO_MAX_MS);
+        pausadoAte = f.pausadoAte || 0;
+        freadoEm = f.em;
+      }
+    } catch (e) { /* sem localStorage: segue com o ritmo daqui */ }
+  }
+  lerFreio();
+
+  // Quando saiu a última consulta e as do último minuto, somando todas as telas
+  const CHAVE_RITMO = 'pism-ritmo';
+  let ritmoLocal = { ultimaEm: 0, envios: [] }; // usado se não houver localStorage
+  function lerRitmo() {
+    try {
+      const r = JSON.parse(armazem().getItem(CHAVE_RITMO) || 'null');
+      // se a gravação falhar (disco cheio), o daqui é mais novo que o guardado
+      if (r && Array.isArray(r.envios) && r.ultimaEm >= ritmoLocal.ultimaEm) return r;
+    } catch (e) { /* sem localStorage */ }
+    return ritmoLocal;
+  }
+
+  /**
+   * Reserva a vez de consultar: devolve 0 se pode enviar agora (e já anota o envio) ou quantos ms
+   * esperar. Sem await no meio: os iframes do mesmo site rodam na mesma linha de execução.
+   */
+  function reservarVez() {
+    const r = lerRitmo();
+    const agora = Date.now();
+    const envios = r.envios.filter(t => agora - t < 60000);
+    const peloIntervalo = Math.min(r.ultimaEm + intervalo - agora, intervalo);
+    const peloTeto = envios.length >= TETO_POR_MINUTO ? 60000 - (agora - envios[0]) + 50 : 0;
+    const espera = Math.max(peloIntervalo, peloTeto);
+    if (espera > 0) return espera;
+    envios.push(agora);
+    ritmoLocal = { ultimaEm: agora, envios };
+    try { armazem().setItem(CHAVE_RITMO, JSON.stringify(ritmoLocal)); } catch (e) {}
+    return 0;
+  }
 
   /** O servidor pediu para ir mais devagar: pausa as consultas e dobra o intervalo. */
   function frear(motivo) {
+    lerFreio();
     pausadoAte = Date.now() + PAUSA_AVISO_MS;
     freadoEm = Date.now();
     intervalo = Math.min(intervalo * 2, INTERVALO_MAX_MS);
-    try { localStorage.setItem(CHAVE_FREIO, JSON.stringify({ intervalo, pausadoAte, em: Date.now() })); } catch (e) {}
+    try { armazem().setItem(CHAVE_FREIO, JSON.stringify({ intervalo, pausadoAte, em: Date.now() })); } catch (e) {}
     // info, não warn: o Chrome lista warn de extensão como "erro" em chrome://extensions
     console.info('[Smart Market] o jogo pediu para ir mais devagar — consultas pausadas por 3 min, intervalo agora ' + intervalo + ' ms.', motivo || '');
   }
@@ -226,18 +269,25 @@
   const TESTE_TABELA_MS = 60 * 60 * 1000;
   let falhasTabela = 0;
   let tabelaFora = null; // { desde, testeEm }
-  try {
-    const t = JSON.parse(localStorage.getItem(CHAVE_TABELA) || 'null');
-    if (t && t.desde) tabelaFora = { desde: t.desde, testeEm: t.testeEm || t.desde };
-  } catch (e) { /* sem localStorage: começa como disponível */ }
+  /** O estado gravado por qualquer tela vale para esta (inclusive a volta da Tabela). */
+  let gravacaoFalhou = false;
+  function lerTabela() {
+    if (gravacaoFalhou) return;
+    try {
+      const t = JSON.parse(armazem().getItem(CHAVE_TABELA) || 'null');
+      tabelaFora = t && t.desde ? { desde: t.desde, testeEm: t.testeEm || t.desde } : null;
+    } catch (e) { /* sem localStorage: fica o estado daqui */ }
+  }
+  lerTabela();
   function salvarTabela() {
     try {
-      if (tabelaFora) localStorage.setItem(CHAVE_TABELA, JSON.stringify(tabelaFora));
-      else localStorage.removeItem(CHAVE_TABELA);
-    } catch (e) {}
+      if (tabelaFora) armazem().setItem(CHAVE_TABELA, JSON.stringify(tabelaFora));
+      else armazem().removeItem(CHAVE_TABELA);
+    } catch (e) { gravacaoFalhou = true; }
   }
   function falhaTabela(motivo) {
     if (freadoEm && Date.now() - freadoEm < 60000) return; // o pedido de calma explica a falta de resposta
+    lerTabela();
     falhasTabela++;
     if (tabelaFora) { tabelaFora.testeEm = Date.now(); salvarTabela(); return; } // o teste da hora falhou
     if (falhasTabela >= FALHAS_PARA_FORA) {
@@ -247,6 +297,7 @@
     }
   }
   function sucessoTabela() {
+    lerTabela();
     falhasTabela = 0;
     if (tabelaFora) {
       tabelaFora = null;
@@ -292,30 +343,27 @@
   function agendar(executar) {
     const pedidoEm = Date.now();
     const tarefa = fila.then(async () => {
-      soltarFreioVencido();
-      if (Date.now() < pausadoAte) throw erroPausa();
       if (pedidoEm <= desistiuEm) throw erroOcupada();
-      const espera = ultimaEm + intervalo - Date.now();
-      if (espera > 0) await new Promise(r => setTimeout(r, espera));
-      // teto por minuto: espera a consulta mais antiga da janela sair dela
-      while (enviosRecentes.length && Date.now() - enviosRecentes[0] > 60000) enviosRecentes.shift();
-      if (enviosRecentes.length >= TETO_POR_MINUTO) {
-        await new Promise(r => setTimeout(r, 60000 - (Date.now() - enviosRecentes[0]) + 50));
-        enviosRecentes.shift();
-      }
-      // orçamento da conexão: cede a vez quando outras extensões já estão usando muito
-      const inicioEspera = Date.now();
-      while (enviosNoUltimoMinuto() >= ORCAMENTO_CONEXAO_MIN) {
-        if (Date.now() - inicioEspera > ESPERA_CONEXAO_MAX_MS) {
-          desistiuEm = Date.now();
-          throw erroOcupada();
+      let ocupadaDesde = 0;
+      for (;;) {
+        lerFreio();
+        soltarFreioVencido();
+        if (Date.now() < pausadoAte) throw erroPausa();
+        // orçamento da conexão: cede a vez quando outras extensões já estão usando muito
+        if (enviosNoUltimoMinuto() >= ORCAMENTO_CONEXAO_MIN) {
+          if (!ocupadaDesde) ocupadaDesde = Date.now();
+          if (Date.now() - ocupadaDesde > ESPERA_CONEXAO_MAX_MS) {
+            desistiuEm = Date.now();
+            throw erroOcupada();
+          }
+          await new Promise(r => setTimeout(r, 1000));
+          continue;
         }
-        await new Promise(r => setTimeout(r, 1000));
+        // intervalo e teto por minuto, somando todas as telas
+        const espera = reservarVez();
+        if (!espera) return executar();
+        await new Promise(r => setTimeout(r, espera));
       }
-      if (Date.now() < pausadoAte) throw erroPausa();
-      ultimaEm = Date.now();
-      enviosRecentes.push(ultimaEm);
-      return executar();
     });
     fila = tarefa.catch(() => {});
     return tarefa;
@@ -326,6 +374,7 @@
   // marcam a Tabela como fora do ar (nem gastam o teste da hora): um recurso secundário (conferido no
   // jogo em 14/11/2026) não pode parar a sincronização do quadro, da vitrine e do anúncio.
   function consultarHistorico({ pagina = 0, moeda = 'orb', busca = '', soShiny = false, soP5 = false, naoContaTabela = false } = {}) {
+    lerTabela();
     if (tabelaFora && naoContaTabela) return Promise.reject(erroTabela());
     // Tabela fora do ar: recusa na hora; passada 1 h desde o último teste, esta consulta é o teste
     if (tabelaFora) {
@@ -389,11 +438,11 @@
     pokemonsIndexados: () => [...pokemons.values()],
     conectado: () => !!socket && socket.readyState === 1,
     aoReceberVitrine: fn => { ouvintesVitrine.push(fn); },
-    pausado: () => Date.now() < pausadoAte,
-    ritmo: () => (soltarFreioVencido(), { intervalo, intervaloNormal: INTERVALO_MS, pausadoAte, freioAte: freadoEm ? freadoEm + FREIO_VALIDADE_MS : 0, tetoPorMinuto: TETO_POR_MINUTO, orcamentoConexao: ORCAMENTO_CONEXAO_MIN, enviosConexaoUltimoMinuto: enviosNoUltimoMinuto(),
+    pausado: () => (lerFreio(), Date.now() < pausadoAte),
+    ritmo: () => (lerFreio(), lerTabela(), soltarFreioVencido(), { intervalo, intervaloNormal: INTERVALO_MS, pausadoAte, freioAte: freadoEm ? freadoEm + FREIO_VALIDADE_MS : 0, tetoPorMinuto: TETO_POR_MINUTO, orcamentoConexao: ORCAMENTO_CONEXAO_MIN, enviosConexaoUltimoMinuto: enviosNoUltimoMinuto(),
       tabelaForaDesde: tabelaFora ? tabelaFora.desde : 0, tabelaProximoTeste: tabelaFora ? tabelaFora.testeEm + TESTE_TABELA_MS : 0 }),
     /** Estado da Tabela de preços: fora do ar desde quando, e se a próxima consulta já pode ser o teste. */
-    tabela: () => ({ fora: !!tabelaFora, desde: tabelaFora ? tabelaFora.desde : 0, podeTestar: podeTestarTabela() }),
+    tabela: () => (lerTabela(), { fora: !!tabelaFora, desde: tabelaFora ? tabelaFora.desde : 0, podeTestar: podeTestarTabela() }),
     _frear: frear,
     _falhaTabela: falhaTabela, // para os testes de outros arquivos
   };

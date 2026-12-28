@@ -30,6 +30,10 @@
   if (typeof module !== 'undefined' && module.exports) { module.exports = pura; return; }
   if (root.PIConfig) return;
 
+  // No /multi cada tela (e a página de fora, sem jogo) responde ao popup, que fica com a primeira
+  // resposta: quem não tem conexão espera um pouco, para uma tela conectada ganhar.
+  const ESPERA_SEM_JOGO_MS = 400;
+
   let atual = mesclar(null);
   const ouvintes = [];
 
@@ -61,6 +65,7 @@
     } catch (e) {
       dados = { erro: e.message };
     }
+    if (!(root.PIWs && root.PIWs.conectado())) await new Promise(r => setTimeout(r, ESPERA_SEM_JOGO_MS));
     paraPonte({ tipo: 'resposta', id, dados });
   }
 
